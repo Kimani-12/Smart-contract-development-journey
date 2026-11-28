@@ -15,7 +15,7 @@ from app.auth import (
     session_cookie,
 )
 from app.db import Database
-from run import create_initial_admin
+from run import bootstrap_initial_admin_from_env, create_initial_admin
 
 
 class AuthTests(unittest.TestCase):
@@ -123,6 +123,57 @@ class AuthTests(unittest.TestCase):
         db = Database(Path(self.tmp.name) / "short-password.db")
         with self.assertRaisesRegex(ValueError, "at least 12 characters"):
             create_initial_admin(db, "admin", "Admin", "short")
+
+    def test_environment_bootstrap_creates_admin_in_empty_database(self):
+        db = Database(Path(self.tmp.name) / "environment-bootstrap.db")
+        environment = {
+            "MARKTRAIL_BOOTSTRAP_ADMIN_USERNAME": "first-admin",
+            "MARKTRAIL_BOOTSTRAP_ADMIN_FULL_NAME": "First Admin",
+            "MARKTRAIL_BOOTSTRAP_ADMIN_PASSWORD": "long-unique-admin-password",
+        }
+
+        with patch.dict("os.environ", environment, clear=True):
+            user_id = bootstrap_initial_admin_from_env(db)
+
+        self.assertIsNotNone(user_id)
+        self.assertIsNotNone(
+            login(db, "first-admin", environment["MARKTRAIL_BOOTSTRAP_ADMIN_PASSWORD"])
+        )
+
+    def test_environment_bootstrap_does_not_change_existing_users(self):
+        db = Database(Path(self.tmp.name) / "existing-users.db")
+        db.init(seed_demo=True)
+        environment = {
+            "MARKTRAIL_BOOTSTRAP_ADMIN_USERNAME": "replacement-admin",
+            "MARKTRAIL_BOOTSTRAP_ADMIN_FULL_NAME": "Replacement Admin",
+            "MARKTRAIL_BOOTSTRAP_ADMIN_PASSWORD": "another-long-unique-password",
+        }
+
+        with patch.dict("os.environ", environment, clear=True):
+            user_id = bootstrap_initial_admin_from_env(db)
+
+        self.assertIsNone(user_id)
+        self.assertIsNotNone(login(db, "admin", "admin123"))
+        self.assertIsNone(
+            login(
+                db,
+                "replacement-admin",
+                environment["MARKTRAIL_BOOTSTRAP_ADMIN_PASSWORD"],
+            )
+        )
+
+    def test_environment_bootstrap_rejects_partial_settings(self):
+        db = Database(Path(self.tmp.name) / "partial-environment-bootstrap.db")
+        with patch.dict(
+            "os.environ",
+            {"MARKTRAIL_BOOTSTRAP_ADMIN_USERNAME": "first-admin"},
+            clear=True,
+        ):
+            with self.assertRaisesRegex(
+                ValueError,
+                "Set MARKTRAIL_BOOTSTRAP_ADMIN_USERNAME",
+            ):
+                bootstrap_initial_admin_from_env(db)
 
 
 if __name__ == "__main__":
